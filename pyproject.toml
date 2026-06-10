@@ -1,0 +1,83 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plu"
+version = "0.1.0"
+description = "Command-line utilities for protein-ligand complexes"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Harry Stern" }]
+dependencies = [
+  "biopython>=1.83",
+  "openbabel-wheel",
+  "pdb-tools==2.5.0",
+  "plip @ git+https://github.com/hstern2/plip",
+  "rich>=13",
+  "typer>=0.12",
+]
+
+[project.scripts]
+contacts = "plu.contacts:app"
+pdb-desc = "plu.pdb_desc:app"
+split-pdb = "plu.split_pdb:app"
+pdb_b = "pdbtools.pdb_b:main"
+pdb_chain = "pdbtools.pdb_chain:main"
+pdb_chainbows = "pdbtools.pdb_chainbows:main"
+pdb_chainxseg = "pdbtools.pdb_chainxseg:main"
+pdb_chkensemble = "pdbtools.pdb_chkensemble:main"
+pdb_delchain = "pdbtools.pdb_delchain:main"
+pdb_delelem = "pdbtools.pdb_delelem:main"
+pdb_delhetatm = "pdbtools.pdb_delhetatm:main"
+pdb_delinsertion = "pdbtools.pdb_delinsertion:main"
+pdb_delres = "pdbtools.pdb_delres:main"
+pdb_delresname = "pdbtools.pdb_delresname:main"
+pdb_element = "pdbtools.pdb_element:main"
+pdb_fetch = "pdbtools.pdb_fetch:main"
+pdb_fixinsert = "pdbtools.pdb_fixinsert:main"
+pdb_fromcif = "pdbtools.pdb_fromcif:main"
+pdb_gap = "pdbtools.pdb_gap:main"
+pdb_head = "pdbtools.pdb_head:main"
+pdb_intersect = "pdbtools.pdb_intersect:main"
+pdb_keepcoord = "pdbtools.pdb_keepcoord:main"
+pdb_merge = "pdbtools.pdb_merge:main"
+pdb_mkensemble = "pdbtools.pdb_mkensemble:main"
+pdb_occ = "pdbtools.pdb_occ:main"
+pdb_reatom = "pdbtools.pdb_reatom:main"
+pdb_reres = "pdbtools.pdb_reres:main"
+pdb_rplchain = "pdbtools.pdb_rplchain:main"
+pdb_rplresname = "pdbtools.pdb_rplresname:main"
+pdb_seg = "pdbtools.pdb_seg:main"
+pdb_segxchain = "pdbtools.pdb_segxchain:main"
+pdb_selaltloc = "pdbtools.pdb_selaltloc:main"
+pdb_selatom = "pdbtools.pdb_selatom:main"
+pdb_selchain = "pdbtools.pdb_selchain:main"
+pdb_selelem = "pdbtools.pdb_selelem:main"
+pdb_selhetatm = "pdbtools.pdb_selhetatm:main"
+pdb_selmodel = "pdbtools.pdb_selmodel:main"
+pdb_selres = "pdbtools.pdb_selres:main"
+pdb_selresname = "pdbtools.pdb_selresname:main"
+pdb_selseg = "pdbtools.pdb_selseg:main"
+pdb_shiftres = "pdbtools.pdb_shiftres:main"
+pdb_sort = "pdbtools.pdb_sort:main"
+pdb_splitchain = "pdbtools.pdb_splitchain:main"
+pdb_splitmodel = "pdbtools.pdb_splitmodel:main"
+pdb_splitseg = "pdbtools.pdb_splitseg:main"
+pdb_tidy = "pdbtools.pdb_tidy:main"
+pdb_tocif = "pdbtools.pdb_tocif:main"
+pdb_tofasta = "pdbtools.pdb_tofasta:main"
+pdb_uniqname = "pdbtools.pdb_uniqname:main"
+pdb_validate = "pdbtools.pdb_validate:main"
+pdb_wc = "pdbtools.pdb_wc:main"
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
