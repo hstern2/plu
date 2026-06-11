@@ -29,9 +29,13 @@ Prints a compact summary of protein chains as one-letter amino acid sequences
 and non-solvent HETATM groups.
 
 ```bash
-contacts -f complex.pdb
-contacts -f complex.pdb --short
+contacts complex.pdb
+contacts complex.pdb --detailed
+contacts *.pdb --xml --txt --out plip-reports
 ```
 
 Runs PLIP and prints contacts as CSV. The default output is one row per
-interaction; `--short` prints unique contacting receptor residues per ligand.
+unique contacting receptor residue per ligand; `--detailed` prints one row per
+interaction. PDB files are analyzed in parallel by default using `os.cpu_count()`
+workers; use `--jobs` to change this. Native PLIP XML, TXT/RST, picture, and
+PyMOL outputs can be enabled with `--xml`, `--txt`, `--pics`, and `--pymol`.

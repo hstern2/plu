@@ -1,10 +1,13 @@
+import io
 from collections import namedtuple
+from pathlib import Path
 from types import SimpleNamespace
 
-from plu.contacts import ContactSite, csv_text, detailed_rows, serialize_value, short_rows
+import plu.contacts as contacts
+from plu.contacts import ContactOptions, ContactSite, csv_text, detailed_rows, serialize_value, short_rows, write_contact_csv
 
 
-def make_site():
+def make_site(input_name="complex.pdb"):
     ligand = SimpleNamespace(hetid="LIG", chain="A", position=401)
     site = SimpleNamespace(
         ligand=ligand,
@@ -56,7 +59,7 @@ def make_site():
         halogen_bonds=[],
         metal_complexes=[],
     )
-    return ContactSite("complex.pdb", "LIG:A:401", site)
+    return ContactSite(input_name, "LIG:A:401", site)
 
 
 def test_detailed_rows_include_common_and_extra_fields():
@@ -106,6 +109,29 @@ def test_short_rows_group_unique_contacting_residues():
 
 def test_csv_text_writes_header_for_empty_results():
     assert csv_text([], ["input", "binding_site"]) == "input,binding_site\n"
+
+
+def test_contact_csv_streams_after_each_file(monkeypatch):
+    pdb_paths = [Path("a.pdb"), Path("b.pdb")]
+    stream = io.StringIO()
+    seen_paths = []
+
+    def fake_analyze_file(path, options, **kwargs):
+        if seen_paths:
+            assert "a.pdb" in stream.getvalue()
+            assert "b.pdb" not in stream.getvalue()
+        seen_paths.append(path)
+        return [make_site(str(path))]
+
+    monkeypatch.setattr(contacts, "analyze_file", fake_analyze_file)
+
+    write_contact_csv(pdb_paths, (), ContactOptions(), False, stream)
+
+    output = stream.getvalue()
+    assert seen_paths == pdb_paths
+    assert output.count("\n") == 7
+    assert "a.pdb" in output
+    assert "b.pdb" in output
 
 
 def test_namedtuple_interactions_include_type_specific_fields():

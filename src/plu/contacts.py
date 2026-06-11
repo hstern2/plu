@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import ast
+import concurrent.futures
 import csv
 import io
+import os
 import re
 import sys
 import tempfile
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, List, Optional
+from typing import Any, Iterable, List, Optional, TextIO
 
 import typer
 
@@ -18,6 +20,8 @@ app = typer.Typer(
     context_settings={"help_option_names": ["-h", "--help"]},
     help="Print PLIP-detected protein-ligand contacts as CSV.",
 )
+
+DEFAULT_JOBS = os.cpu_count() or 1
 
 COMMON_COLUMNS = [
     "input",
@@ -47,6 +51,64 @@ SHORT_COLUMNS = [
     "contact_types",
     "contact_count",
 ]
+
+DETAILED_EXTRA_COLUMNS = sorted(
+    {
+        "a",
+        "a_orig_idx",
+        "acc",
+        "acc_angle",
+        "acc_orig_idx",
+        "acctype",
+        "angle",
+        "atype",
+        "bsatom",
+        "bsatom_orig_idx",
+        "charge",
+        "complexnum",
+        "coordination_num",
+        "d",
+        "d_angle",
+        "d_orig_idx",
+        "distance_ad",
+        "distance_ah",
+        "distance_aw",
+        "distance_dw",
+        "don",
+        "don_angle",
+        "don_orig_idx",
+        "donortype",
+        "dtype",
+        "geometry",
+        "h",
+        "ligandring",
+        "ligatom",
+        "ligatom_orig_idx",
+        "location",
+        "metal",
+        "metal_orig_idx",
+        "metal_type",
+        "negative",
+        "num_partners",
+        "offset",
+        "positive",
+        "proteinring",
+        "protcharged",
+        "protisdon",
+        "protispos",
+        "ring",
+        "rms",
+        "sidechain",
+        "target",
+        "target_orig_idx",
+        "target_type",
+        "type",
+        "w_angle",
+        "water",
+        "water_orig_idx",
+    }
+)
+DETAILED_COLUMNS = COMMON_COLUMNS + DETAILED_EXTRA_COLUMNS
 
 INTERACTION_COLLECTIONS = [
     ("hydrophobic", ("hydrophobic_contacts",)),
@@ -98,6 +160,12 @@ class ContactOptions:
     chains: Any = None
     regions: Any = None
     thresholds: dict[str, float] | None = None
+    xml: bool = False
+    txt: bool = False
+    pics: bool = False
+    pymol: bool = False
+    plip_out: Path = Path(".")
+    plip_name: str = "report"
 
 
 @dataclass(frozen=True)
@@ -329,13 +397,39 @@ def parse_regions(regions: Optional[str]) -> Any:
         ) from None
 
 
+def plip_reports_enabled(options: ContactOptions) -> bool:
+    return options.xml or options.txt or options.pics or options.pymol
+
+
+def report_prefix(options: ContactOptions, batch: bool) -> str:
+    return "report" if batch else options.plip_name
+
+
+def file_report_outpath(path: Path | str, options: ContactOptions, batch: bool) -> Optional[Path]:
+    if not plip_reports_enabled(options):
+        return None
+    if not batch:
+        return options.plip_out
+    name = "stdin" if str(path) == "-" else Path(path).stem
+    return options.plip_out / name
+
+
+def pdb_id_report_outpath(pdb_id: str, options: ContactOptions, batch: bool) -> Optional[Path]:
+    if not plip_reports_enabled(options):
+        return None
+    if not batch:
+        return options.plip_out
+    normalized = pdb_id.upper()
+    return options.plip_out / normalized[1:3] / normalized if len(normalized) >= 3 else options.plip_out / normalized
+
+
 def configure_plip(config: Any, options: ContactOptions, outpath: str) -> None:
     config.MAXTHREADS = 1
-    config.XML = False
-    config.TXT = False
+    config.XML = options.xml
+    config.TXT = options.txt
     config.COMPRESS = False
-    config.PICS = False
-    config.PYMOL = False
+    config.PICS = options.pics
+    config.PYMOL = options.pymol
     config.STDOUT = False
     config.RAWSTRING = options.rawstring
     config.OUTPATH = outpath
@@ -351,7 +445,7 @@ def configure_plip(config: Any, options: ContactOptions, outpath: str) -> None:
     config.NOPDBCANMAP = bool(options.nopdbcanmap or options.intra or options.peptides)
     config.KEEPMOD = options.keepmod
     config.DNARECEPTOR = options.dnareceptor
-    config.OUTPUTFILENAME = None
+    config.OUTPUTFILENAME = options.plip_name
     config.NOHYDRO = options.nohydro
     config.MODEL = options.model
 
@@ -378,12 +472,48 @@ def import_plip_modules():
     return config, PDBComplex, fetch_pdb
 
 
-def analyze_file(path: Path | str, options: ContactOptions, input_name: Optional[str] = None) -> list[ContactSite]:
+def write_plip_reports(mol: Any, options: ContactOptions, output_prefix: str) -> None:
+    if not plip_reports_enabled(options):
+        return
+
+    Path(mol.output_path).mkdir(parents=True, exist_ok=True)
+
+    if options.pymol or options.pics:
+        from plip.basic.remote import VisualizerData
+        from plip.visualization.visualize import visualize_in_pymol
+
+        complexes = [
+            VisualizerData(mol, site)
+            for site in sorted(mol.interaction_sets)
+            if not len(mol.interaction_sets[site].interacting_res) == 0
+        ]
+        for complex_data in complexes:
+            visualize_in_pymol(complex_data)
+
+    if options.xml or options.txt:
+        from plip.exchange.report import StructureReport
+
+        report = StructureReport(mol, outputprefix=output_prefix)
+        if options.xml:
+            report.write_xml(as_string=False)
+        if options.txt:
+            report.write_txt(as_string=False)
+
+
+def analyze_file(
+    path: Path | str,
+    options: ContactOptions,
+    input_name: Optional[str] = None,
+    report_outpath: Optional[Path] = None,
+    output_prefix: Optional[str] = None,
+) -> list[ContactSite]:
     config, PDBComplex, _fetch_pdb = import_plip_modules()
     with tempfile.TemporaryDirectory() as tmpdir:
-        configure_plip(config, options, tmpdir)
+        outpath = Path(report_outpath) if report_outpath is not None else Path(tmpdir)
+        outpath.mkdir(parents=True, exist_ok=True)
+        configure_plip(config, options, str(outpath))
         mol = PDBComplex()
-        mol.output_path = tmpdir
+        mol.output_path = str(outpath)
         if str(path) == "-":
             pdb_text = sys.stdin.read()
             if options.rawstring:
@@ -396,39 +526,110 @@ def analyze_file(path: Path | str, options: ContactOptions, input_name: Optional
         mol.load_pdb(source)
         for ligand in mol.ligands:
             mol.characterize_complex(ligand)
+        write_plip_reports(mol, options, output_prefix or options.plip_name)
         label = input_name or ("stdin" if str(path) == "-" else str(path))
         return [ContactSite(label, binding_site, site) for binding_site, site in sorted(mol.interaction_sets.items())]
 
 
-def analyze_pdb_id(pdb_id: str, options: ContactOptions) -> list[ContactSite]:
+def analyze_pdb_id(
+    pdb_id: str,
+    options: ContactOptions,
+    report_outpath: Optional[Path] = None,
+    output_prefix: Optional[str] = None,
+) -> list[ContactSite]:
     config, PDBComplex, fetch_pdb = import_plip_modules()
     with tempfile.TemporaryDirectory() as tmpdir:
-        configure_plip(config, options, tmpdir)
+        outpath = Path(report_outpath) if report_outpath is not None else Path(tmpdir)
+        outpath.mkdir(parents=True, exist_ok=True)
+        configure_plip(config, options, str(outpath))
         pdb_string, fetched_id = fetch_pdb(pdb_id.lower())
         pdb_path = Path(tmpdir) / f"{fetched_id or pdb_id}.pdb"
         pdb_path.write_text(pdb_string)
         mol = PDBComplex()
-        mol.output_path = tmpdir
+        mol.output_path = str(outpath)
         mol.load_pdb(str(pdb_path))
         for ligand in mol.ligands:
             mol.characterize_complex(ligand)
+        write_plip_reports(mol, options, output_prefix or options.plip_name)
         label = fetched_id or pdb_id
         return [ContactSite(label, binding_site, site) for binding_site, site in sorted(mol.interaction_sets.items())]
 
 
-def write_output(text: str, output: Optional[Path]) -> None:
-    if output is None:
-        typer.echo(text, nl=False)
+def write_contact_csv(
+    files: Iterable[Path | str],
+    pdb_ids: Iterable[str],
+    options: ContactOptions,
+    short: bool,
+    stream: TextIO,
+    jobs: int = 1,
+) -> None:
+    files = tuple(files)
+    pdb_ids = tuple(pdb_ids)
+    batch = len(files) + len(pdb_ids) > 1
+    job_specs = [
+        ("file", path, file_report_outpath(path, options, batch), report_prefix(options, batch)) for path in files
+    ] + [
+        ("pdb_id", pdb_id, pdb_id_report_outpath(pdb_id, options, batch), report_prefix(options, batch))
+        for pdb_id in pdb_ids
+    ]
+
+    columns = SHORT_COLUMNS if short else DETAILED_COLUMNS
+    writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    stream.flush()
+
+    def write_rows(rows: list[dict[str, str]]) -> None:
+        writer.writerows(rows)
+        stream.flush()
+
+    has_stdin = any(kind == "file" and str(value) == "-" for kind, value, _outpath, _prefix in job_specs)
+    if jobs <= 1 or len(job_specs) <= 1 or has_stdin:
+        for job_spec in job_specs:
+            write_rows(run_analysis_job((job_spec, options, short)))
+        return
+
+    with concurrent.futures.ProcessPoolExecutor(max_workers=jobs) as executor:
+        futures = [executor.submit(run_analysis_job, (job_spec, options, short)) for job_spec in job_specs]
+        for future in concurrent.futures.as_completed(futures):
+            write_rows(future.result())
+
+
+def run_analysis_job(job: tuple[tuple[str, Path | str, Optional[Path], str], ContactOptions, bool]) -> list[dict[str, str]]:
+    (kind, value, report_outpath, output_prefix), options, short = job
+    if kind == "file":
+        sites = analyze_file(value, options, report_outpath=report_outpath, output_prefix=output_prefix)
     else:
-        output.write_text(text)
+        sites = analyze_pdb_id(str(value), options, report_outpath=report_outpath, output_prefix=output_prefix)
+    return short_rows(sites) if short else detailed_rows(sites)
 
 
 @app.command()
 def contacts(
-    files: Optional[List[Path]] = typer.Option(None, "-f", "--file", help="Input PDB file(s). Use '-' for stdin."),
+    files: Optional[List[Path]] = typer.Argument(None, help="Input PDB file(s). Use '-' for stdin."),
     pdb_ids: Optional[List[str]] = typer.Option(None, "-i", "--input", help="PDB ID(s) to fetch and analyze."),
     output: Optional[Path] = typer.Option(None, "-o", "--output", help="Write CSV to this path instead of stdout."),
-    short: bool = typer.Option(False, "--short", help="Print unique contacting receptor residues instead of contacts."),
+    short: bool = typer.Option(
+        True,
+        "--short/--detailed",
+        help="Print unique contacting receptor residues, or detailed one-row-per-contact CSV.",
+    ),
+    jobs: int = typer.Option(
+        DEFAULT_JOBS,
+        "-j",
+        "--jobs",
+        min=1,
+        help="Number of PLIP analyses to run in parallel. Defaults to os.cpu_count().",
+    ),
+    xml: bool = typer.Option(False, "-x", "--xml", help="Also write native PLIP XML report files."),
+    txt: bool = typer.Option(False, "-t", "--txt", help="Also write native PLIP TXT/RST report files."),
+    pics: bool = typer.Option(False, "-p", "--pics", help="Also write native PLIP picture files."),
+    pymol: bool = typer.Option(False, "-y", "--pymol", help="Also write native PLIP PyMOL session files."),
+    plip_out: Path = typer.Option(Path("."), "--out", "--plip-out", help="Directory for native PLIP output files."),
+    plip_name: str = typer.Option(
+        "report",
+        "--name",
+        help="Filename prefix for native PLIP TXT/XML files when analyzing one structure.",
+    ),
     rawstring: bool = typer.Option(False, "--rawstring", help="Use Python raw strings for stdin."),
     breakcomposite: bool = typer.Option(
         False,
@@ -473,9 +674,9 @@ def contacts(
 ):
     """Analyze protein-ligand contacts with PLIP and print CSV."""
     if not files and not pdb_ids:
-        raise typer.BadParameter("Provide at least one -f/--file or -i/--input.")
+        raise typer.BadParameter("Provide at least one PDB file or -i/--input.")
     if files and pdb_ids:
-        raise typer.BadParameter("Use either -f/--file or -i/--input, not both.")
+        raise typer.BadParameter("Use either PDB file arguments or -i/--input, not both.")
 
     thresholds = {
         "aromatic_planarity": aromatic_planarity,
@@ -513,18 +714,19 @@ def contacts(
         chains=parse_chains(chains),
         regions=parse_regions(regions),
         thresholds=thresholds,
+        xml=xml,
+        txt=txt,
+        pics=pics,
+        pymol=pymol,
+        plip_out=plip_out,
+        plip_name=plip_name,
     )
 
-    sites: list[ContactSite] = []
-    if files:
-        for path in files:
-            sites.extend(analyze_file(path, options))
-    if pdb_ids:
-        for pdb_id in pdb_ids:
-            sites.extend(analyze_pdb_id(pdb_id, options))
-
-    rows = short_rows(sites) if short else detailed_rows(sites)
-    write_output(csv_text(rows, SHORT_COLUMNS if short else COMMON_COLUMNS), output)
+    if output is None:
+        write_contact_csv(files or (), pdb_ids or (), options, short, sys.stdout, jobs=jobs)
+    else:
+        with output.open("w", newline="") as stream:
+            write_contact_csv(files or (), pdb_ids or (), options, short, stream, jobs=jobs)
 
 
 def main():
