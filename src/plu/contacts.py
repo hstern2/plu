@@ -466,8 +466,9 @@ def import_plip_modules():
         from plip.structure.preparation import PDBComplex
     except Exception as exc:  # pragma: no cover - depends on external OpenBabel bindings.
         raise typer.BadParameter(
-            "Could not import PLIP/OpenBabel. Reinstall this tool and check that PLIP's OpenBabel bindings import "
-            f"correctly. Original error: {exc}"
+            "Could not import PLIP/OpenBabel. Install contacts support with: "
+            "uv tool install '.[contacts]' --reinstall --no-build-isolation-package plip. "
+            f"Original error: {exc}"
         ) from exc
     return config, PDBComplex, fetch_pdb
 

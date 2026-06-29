@@ -11,9 +11,7 @@ requires-python = ">=3.11"
 authors = [{ name = "Harry Stern" }]
 dependencies = [
   "biopython>=1.83",
-  "openbabel-wheel",
   "pdb-tools==2.5.0",
-  "plip @ git+https://github.com/hstern2/plip",
   "rich>=13",
   "typer>=0.12",
 ]
@@ -72,6 +70,10 @@ pdb_validate = "pdbtools.pdb_validate:main"
 pdb_wc = "pdbtools.pdb_wc:main"
 
 [project.optional-dependencies]
+contacts = [
+  "plip==3.0.0",
+  "setuptools",
+]
 dev = [
   "pytest>=8",
 ]

@@ -11,6 +11,27 @@ uv tool install .
 
 The package depends on `pdb-tools==2.5.0` and re-exports the usual `pdb_*`
 commands from that project so `uv tool install .` links them as top-level tools.
+`split-pdb` needs the `obabel` executable on `PATH`. On Ubuntu:
+
+```bash
+sudo apt-get install openbabel
+```
+
+On macOS:
+
+```bash
+brew install open-babel
+```
+
+PLIP support for `contacts` is optional. To include it:
+
+```bash
+uv tool install '.[contacts]' --reinstall \
+  --no-build-isolation-package plip
+```
+
+The extra flag is needed because upstream PLIP needs OpenBabel's Python binding
+visible while it builds.
 
 ## Commands
 
@@ -19,7 +40,8 @@ split-pdb complex.pdb
 ```
 
 Writes `complex.protein.pdb`, ligand PDB files, and ligand SDF files using
-`obabel`.
+`obabel`. Ligand residues with alternate locations are written as separate
+`_altX` ligand files.
 
 ```bash
 pdb-desc complex.pdb

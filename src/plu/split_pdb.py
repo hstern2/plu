@@ -19,6 +19,19 @@ app = typer.Typer(
 )
 
 
+def residue_altlocs(residue) -> list[str | None]:
+    """Return one output selector per ligand residue conformer."""
+    altlocs = sorted({atom.get_altloc().strip() for atom in residue.get_unpacked_list() if atom.get_altloc().strip()})
+    return altlocs or [None]
+
+
+def accepts_altloc(atom, altloc: str | None) -> bool:
+    if altloc is None:
+        return True
+    atom_altloc = atom.get_altloc().strip()
+    return atom_altloc == "" or atom_altloc == altloc
+
+
 class ProteinSelect(Select):
     """Select standard ATOM residues."""
 
@@ -34,6 +47,10 @@ def find_obabel() -> str:
     if local_obabel_exe.exists():
         return str(local_obabel_exe)
     return shutil.which("obabel") or "obabel"
+
+
+def obabel_install_hint() -> str:
+    return "Install OpenBabel first: Ubuntu `sudo apt-get install openbabel`; macOS `brew install open-babel`."
 
 
 @app.command()
@@ -88,31 +105,39 @@ def split_pdb(
 
         ligand_counter = 0
         for chain_id, resid in unique_ligands:
-            ligand_counter += 1
             ligand_id = f"{resid[0][2:]}_{chain_id}"
-            ligand_pdb_path = pdb_path.with_name(f"{structure_id}_{ligand_id}.pdb")
+            residue = structure[0][chain_id][resid]
 
-            class SingleLigandSelect(Select):
-                def accept_residue(self, residue_check):
-                    ch = residue_check.get_full_id()[2]
-                    rid = residue_check.get_id()
-                    return (ch, rid) == (chain_id, resid)
+            for altloc in residue_altlocs(residue):
+                ligand_counter += 1
+                ligand_file_id = ligand_id if altloc is None else f"{ligand_id}_alt{altloc}"
+                ligand_pdb_path = pdb_path.with_name(f"{structure_id}_{ligand_file_id}.pdb")
 
-            pdbio.set_structure(structure)
-            pdbio.save(str(ligand_pdb_path), select=SingleLigandSelect())
-            typer.echo(f" -> Wrote ligand to PDB: {ligand_pdb_path}")
+                class SingleLigandSelect(Select):
+                    def accept_residue(self, residue_check):
+                        ch = residue_check.get_full_id()[2]
+                        rid = residue_check.get_id()
+                        return (ch, rid) == (chain_id, resid)
 
-            ligand_sdf_path = ligand_pdb_path.with_suffix(".sdf")
-            try:
-                subprocess.run(
-                    [obabel, "-ipdb", str(ligand_pdb_path), "-osdf", "-O", str(ligand_sdf_path)],
-                    check=True,
-                )
-                typer.echo(f" -> Created ligand SDF: {ligand_sdf_path}")
-            except (FileNotFoundError, subprocess.CalledProcessError) as exc:
-                typer.echo(f"Error running obabel on {ligand_pdb_path}: {exc}")
+                    def accept_atom(self, atom):
+                        return accepts_altloc(atom, altloc)
 
-        typer.echo(f"Extracted {ligand_counter} ligand(s) from {pdb_path}")
+                pdbio.set_structure(structure)
+                pdbio.save(str(ligand_pdb_path), select=SingleLigandSelect())
+                altloc_note = "" if altloc is None else f" (altloc {altloc})"
+                typer.echo(f" -> Wrote ligand to PDB{altloc_note}: {ligand_pdb_path}")
+
+                ligand_sdf_path = ligand_pdb_path.with_suffix(".sdf")
+                try:
+                    subprocess.run(
+                        [obabel, "-ipdb", str(ligand_pdb_path), "-osdf", "-O", str(ligand_sdf_path)],
+                        check=True,
+                    )
+                    typer.echo(f" -> Created ligand SDF: {ligand_sdf_path}")
+                except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+                    typer.echo(f"Error running obabel on {ligand_pdb_path}: {exc}. {obabel_install_hint()}")
+
+        typer.echo(f"Extracted {ligand_counter} ligand file(s) from {pdb_path}")
 
 
 def main():
